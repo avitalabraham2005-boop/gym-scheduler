@@ -190,7 +190,7 @@ def parse_availability(message: str) -> list[TimeSlot]:
         return slots
     except Exception as exc:
         print(
-            f"[availability_ai] קריאת LLM נכשלה ({type(exc).__name__}: {exc}) – "
+            f"[availability_ai] קריאת LLM נכשלה ({type(exc).__name__}) – "
             "שיטת פענוח: חוקים (fallback)"
         )
         return _parse_availability_rules(message)
