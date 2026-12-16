@@ -10,7 +10,7 @@ load_dotenv(dotenv_path=_ENV_PATH)
 load_dotenv()
 
 GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
-GEMINI_MODEL: str = "gemini-3.6-flash-lite"
+GEMINI_MODEL: str = "gemini-3.5-flash-lite"
 OPENAI_MODEL: str = "gpt-5.6-luna"
 
 _RAW_PROVIDER: str = (os.getenv("LLM_PROVIDER") or "gemini").strip().lower()
