@@ -9,8 +9,9 @@ except ImportError:
     from llm_client import MODEL, PROVIDER, get_client
     from tools import TOOLS, run_tool
 
-MAX_TOOL_ROUNDS: int = 5
 REASONING_EFFORT: str = "none"
+FIRST_CALL_INSTRUCTIONS: str = "השתמשי בכלי המתאים לבקשה של המאמנת."
+SECOND_CALL_INSTRUCTIONS: str = "את עוזרת למאמנות במכון כושר. ענייני בעברית, בקצרה."
 
 
 def _log_token_usage(response: Any, call_number: int) -> None:
@@ -31,66 +32,78 @@ def _log_token_usage(response: Any, call_number: int) -> None:
     )
 
 
-def _create_completion(client: Any, messages: list[Any], call_number: int) -> Any:
-    """מבצע קריאת Chat Completions עם הכלים וההגדרות המתאימות לספק הפעיל."""
+def _create_first_completion(client: Any, messages: list[Any]) -> Any:
+    """מבצע את הקריאה הראשונה ל-LLM לבחירת כלי (סיווג הבקשה וחילוץ ארגומנטים)."""
     request_kwargs: dict[str, Any] = {
         "model": MODEL,
         "messages": messages,
         "tools": TOOLS,
+        "tool_choice": "required",
+        "temperature": 0,
+    }
+    if PROVIDER == "openai":
+        request_kwargs["reasoning_effort"] = REASONING_EFFORT
+        request_kwargs["parallel_tool_calls"] = False
+
+    response = client.chat.completions.create(**request_kwargs)
+    _log_token_usage(response, call_number=1)
+    return response
+
+
+def _create_final_completion(client: Any, messages: list[Any]) -> Any:
+    """מבצע את הקריאה השנייה ל-LLM לניסוח התשובה הסופית בעברית מתוך תוצאת הכלי."""
+    request_kwargs: dict[str, Any] = {
+        "model": MODEL,
+        "messages": messages,
+        "tools": TOOLS,
+        "tool_choice": "none",
         "temperature": 0,
     }
     if PROVIDER == "openai":
         request_kwargs["reasoning_effort"] = REASONING_EFFORT
 
     response = client.chat.completions.create(**request_kwargs)
-    _log_token_usage(response, call_number)
+    _log_token_usage(response, call_number=2)
     return response
 
 
 def handle_trainer_message(trainer_name: str, message: str) -> str:
-    """מטפלת בהודעה חופשית של מאמנת, מפעילה כלים לפי הצורך ומחזירה תשובה בעברית."""
+    """מטפלת בהודעה חופשית של מאמנת: מסווגת לכלי המתאים, מריצה אותו ומחזירה תשובה בעברית."""
     instruction_role = "developer" if PROVIDER == "openai" else "system"
-    instructions = (
-        f"את עוזרת למאמנות במכון כושר. המאמנת הנוכחית היא {trainer_name}. "
-        "השתמשי בכלים כדי לבצע את הבקשה שלה. ענייני בעברית, בקצרה."
-    )
     messages: list[Any] = [
-        {"role": instruction_role, "content": instructions},
-        {"role": "user", "content": message},
+        {"role": instruction_role, "content": FIRST_CALL_INSTRUCTIONS},
+        {"role": "user", "content": f"המאמנת: {trainer_name}\nבקשה: {message}"},
     ]
 
     try:
         client = get_client()
-        call_number = 1
-        response = _create_completion(client, messages, call_number)
-        assistant_message = response.choices[0].message
+        first_response = _create_first_completion(client, messages)
+        assistant_message = first_response.choices[0].message
 
         if not assistant_message.tool_calls:
             print("[trainer_agent] לא נקראו כלים.")
+            final_text = (assistant_message.content or "").strip()
+            return final_text or "לא התקבלה תשובה מהמערכת. אנא נסי שוב."
 
-        rounds = 0
-        while assistant_message.tool_calls and rounds < MAX_TOOL_ROUNDS:
-            rounds += 1
-            messages.append(assistant_message)
+        messages.append(assistant_message)
+        for tool_call in assistant_message.tool_calls:
+            tool_name = tool_call.function.name
+            tool_args = tool_call.function.arguments
+            print(f"[trainer_agent] הפעלת כלי: {tool_name} | ארגומנטים: {tool_args}")
+            tool_output = run_tool(tool_name, tool_args)
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "content": tool_output,
+                }
+            )
 
-            for tool_call in assistant_message.tool_calls:
-                tool_name = tool_call.function.name
-                tool_args = tool_call.function.arguments
-                print(f"[trainer_agent] הפעלת כלי: {tool_name} | ארגומנטים: {tool_args}")
-                tool_output = run_tool(tool_name, tool_args)
-                messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": tool_output,
-                    }
-                )
+        messages[0] = {"role": instruction_role, "content": SECOND_CALL_INSTRUCTIONS}
+        final_response = _create_final_completion(client, messages)
+        final_message = final_response.choices[0].message
 
-            call_number += 1
-            response = _create_completion(client, messages, call_number)
-            assistant_message = response.choices[0].message
-
-        final_text = (assistant_message.content or "").strip()
+        final_text = (final_message.content or "").strip()
         if not final_text:
             return "לא התקבלה תשובה מהמערכת. אנא נסי שוב."
         return final_text
