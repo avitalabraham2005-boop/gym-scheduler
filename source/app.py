@@ -50,13 +50,38 @@ def show_trainer(name: str) -> list[list[str]]:
     return scheduling.availability_table(trainer.availability)
 
 
-def update_availability(name: str, message: str) -> tuple[str, list[list[str]], list[list[str]]]:
-    """מתזמר את הטיפול בהודעת המאמנת דרך סוכן ה-AI ומרענן את טבלאות התצוגה."""
-    status = trainer_agent.handle_trainer_message(name, message)
+def switch_trainer(name: str) -> tuple[list[list[str]], list[dict[str, str]], list[dict[str, str]]]:
+    """מרענן את טבלת הזמינות ומאפס את היסטוריית השיחה בעת החלפת מאמנת בתפריט."""
+    return show_trainer(name), [], []
+
+
+def send_message(
+    name: str,
+    message: str,
+    history: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str, list[list[str]], list[list[str]]]:
+    """שולח הודעה לסוכן עם היסטוריית השיחה, מעדכן את הצ'אט וה-State ומרענן את הטבלאות."""
+    current_history = list(history) if history else []
+    if not message or not message.strip():
+        trainer = database.get_trainer(name)
+        avail_table = scheduling.availability_table(trainer.availability)
+        sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
+        return current_history, current_history, "", avail_table, sched_table
+
+    reply, updated_history = trainer_agent.handle_trainer_message(name, message, current_history)
+    if len(updated_history) == len(current_history):
+        chat_display = [
+            *updated_history,
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+    else:
+        chat_display = updated_history
+
     trainer = database.get_trainer(name)
     avail_table = scheduling.availability_table(trainer.availability)
     sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
-    return status, avail_table, sched_table
+    return chat_display, updated_history, "", avail_table, sched_table
 
 
 def create_app() -> gr.Blocks:
@@ -68,23 +93,25 @@ def create_app() -> gr.Blocks:
         gr.Markdown("# 🏋️‍♀️ מערכת ניהול ושיבוץ חכמה למכון כושר")
         gr.Markdown("גרסת MVP – עדכון זמינות מאמנות בשפה טבעית ובדיקת לוח שיעורים שבועי.")
 
+        history_state = gr.State([])
+
         with gr.Row():
             with gr.Column(scale=1):
-                gr.Markdown("### עדכון זמינות של מאמנת")
+                gr.Markdown("### צ'אט עם עוזרת ה-AI")
                 trainer_name = gr.Dropdown(
                     choices=database.get_trainer_names(),
                     value=database.get_trainer_names()[0] if database.get_trainer_names() else None,
                     label="בחירת מאמנת",
                     interactive=True,
                 )
+                chatbot = gr.Chatbot(label="שיחה", value=[])
                 message = gr.Textbox(
-                    label="הודעת זמינות בשפה חופשית",
-                    placeholder="למשל: זמינה ברביעי בבוקר ושלישי בערב",
+                    label="הודעה",
+                    placeholder="כתבי הודעה (למשל: זמינה ברביעי בבוקר, מתי אני זמינה?, אילו שיעורים יש לי?)",
                     rtl=True,
                     lines=2,
                 )
-                send_button = gr.Button("עדכני זמינות", variant="primary")
-                status = gr.Textbox(label="סטטוס תוצאה", interactive=False, rtl=True)
+                send_button = gr.Button("שליחה", variant="primary")
 
             with gr.Column(scale=1):
                 gr.Markdown("### הזמינות השבועית הנוכחית")
@@ -105,16 +132,20 @@ def create_app() -> gr.Blocks:
         )
 
         # חיבורי אירועים (Event Wiring)
-        trainer_name.change(fn=show_trainer, inputs=trainer_name, outputs=availability)
+        trainer_name.change(
+            fn=switch_trainer,
+            inputs=trainer_name,
+            outputs=[availability, chatbot, history_state],
+        )
         send_button.click(
-            fn=update_availability,
-            inputs=[trainer_name, message],
-            outputs=[status, availability, schedule],
+            fn=send_message,
+            inputs=[trainer_name, message, history_state],
+            outputs=[chatbot, history_state, message, availability, schedule],
         )
         message.submit(
-            fn=update_availability,
-            inputs=[trainer_name, message],
-            outputs=[status, availability, schedule],
+            fn=send_message,
+            inputs=[trainer_name, message, history_state],
+            outputs=[chatbot, history_state, message, availability, schedule],
         )
 
     return demo
