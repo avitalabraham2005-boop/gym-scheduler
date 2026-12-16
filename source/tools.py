@@ -56,7 +56,7 @@ def get_trainer_availability(trainer_name: str) -> dict[str, Any]:
 
 
 def update_availability(trainer_name: str, slots: list[dict[str, str]]) -> dict[str, Any]:
-    """מעדכנת את משבצות הזמינות של המאמנת ומחזירה את הזמינות המעודכנת כמילון."""
+    """מעדכנת את משבצות הזמינות של המאמנת ומחזירה את הזמינות המעודכנת והתנגשויות שיבוץ."""
     trainer, err = _get_trainer_or_error(trainer_name)
     if err is not None:
         return err
@@ -90,10 +90,43 @@ def update_availability(trainer_name: str, slots: list[dict[str, str]]) -> dict[
     database.set_availability(trainer.name, validated_slots)
     updated_trainer = database.get_trainer(trainer.name)
     sorted_slots = _sort_slots(updated_trainer.availability)
+
+    schedule = database.get_schedule()
+    trainers = database.get_trainers()
+    problems = scheduling.find_problems(schedule, trainers)
+
+    conflict_indices = [
+        i
+        for i, gym_class in enumerate(schedule)
+        if gym_class.trainer == updated_trainer.name
+        and i in problems
+        and (
+            problems[i] == "המאמנת לא זמינה בזמן הזה"
+            or gym_class.slot not in updated_trainer.availability
+        )
+    ]
+    conflict_indices.sort(
+        key=lambda i: (
+            DAYS.index(schedule[i].slot.day) if schedule[i].slot.day in DAYS else 99,
+            schedule[i].hour,
+        )
+    )
+    conflicts = [
+        {
+            "name": schedule[i].name,
+            "day": schedule[i].slot.day,
+            "part": schedule[i].slot.part,
+            "hour": schedule[i].hour,
+            "status": problems[i],
+        }
+        for i in conflict_indices
+    ]
+
     return {
         "trainer_name": updated_trainer.name,
         "updated": True,
         "availability": [{"day": s.day, "part": s.part} for s in sorted_slots],
+        "conflicts": conflicts,
     }
 
 

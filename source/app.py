@@ -21,12 +21,12 @@ for d in (str(root_dir), str(source_dir)):
         sys.path.insert(0, d)
 
 try:
-    from source import availability_ai, database, scheduling
+    from source import database, scheduling, trainer_agent
     from source.models import DAYS
 except ImportError:
-    import availability_ai
     import database
     import scheduling
+    import trainer_agent
     from models import DAYS
 
 SCHEDULE_HEADERS: list[str] = ["יום", "שעה", "שיעור", "מאמנת", "סטטוס"]
@@ -51,22 +51,8 @@ def show_trainer(name: str) -> list[list[str]]:
 
 
 def update_availability(name: str, message: str) -> tuple[str, list[list[str]], list[list[str]]]:
-    """מתזמר את תרחיש עדכון הזמינות של מאמנת:
-
-    1. שולח את הודעת הטקסט החופשית לפענוח במודול availability_ai.
-    2. מעדכן את הזמינות במסד הנתונים דרך database.
-    3. שולף את נתוני המאמנת, המאמנות ולוח השיעורים המעודכנים.
-    4. מפעיל את פונקציות scheduling לחישוב קונפליקטים והפקת טבלאות תצוגה.
-    5. מחזיר שלישיית ערכים: הודעת סטטוס טקסטואלית, טבלת זמינות מעודכנת, ולוח שיעורים מעודכן.
-    """
-    slots = availability_ai.parse_availability(message)
-    print(f"[update_availability] מאמנת: {name!r} | הודעה: {message!r} | תוצאת הפענוח: {slots}")
-    if not slots:
-        status = "לא הצלחתי להבין את ההודעה. נסי לכתוב ימים וחלקי יום, למשל: 'זמינה ברביעי בבוקר ושלישי בערב'."
-    else:
-        database.set_availability(name, slots)
-        status = f"הזמינות של {name} עודכנה בהצלחה ({len(slots)} משבצות)."
-
+    """מתזמר את הטיפול בהודעת המאמנת דרך סוכן ה-AI ומרענן את טבלאות התצוגה."""
+    status = trainer_agent.handle_trainer_message(name, message)
     trainer = database.get_trainer(name)
     avail_table = scheduling.availability_table(trainer.availability)
     sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
