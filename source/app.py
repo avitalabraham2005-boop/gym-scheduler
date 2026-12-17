@@ -21,10 +21,11 @@ for d in (str(root_dir), str(source_dir)):
         sys.path.insert(0, d)
 
 try:
-    from source import database, scheduling, trainer_agent
+    from source import database, manager_agent, scheduling, trainer_agent
     from source.models import DAYS
 except ImportError:
     import database
+    import manager_agent
     import scheduling
     import trainer_agent
     from models import DAYS
@@ -84,6 +85,30 @@ def send_message(
     return chat_display, updated_history, "", avail_table, sched_table
 
 
+def send_manager_message(
+    message: str,
+    history: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str, list[list[str]]]:
+    """שולח הודעה לסוכן המנהלת עם היסטוריית השיחה, מעדכן את הצ'אט וה-State ומרענן את הלוח השבועי."""
+    current_history = list(history) if history else []
+    if not message or not message.strip():
+        sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
+        return current_history, current_history, "", sched_table
+
+    reply, updated_history = manager_agent.handle_manager_message(message, current_history)
+    if len(updated_history) == len(current_history):
+        chat_display = [
+            *updated_history,
+            {"role": "user", "content": message},
+            {"role": "assistant", "content": reply},
+        ]
+    else:
+        chat_display = updated_history
+
+    sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
+    return chat_display, updated_history, "", sched_table
+
+
 def create_app() -> gr.Blocks:
     """בונה ומגדיר את ממשק המשתמש הגרפי (Gradio Blocks) בעברית (RTL)."""
     with gr.Blocks(title="מערכת שיבוץ למכון כושר") as demo:
@@ -94,34 +119,48 @@ def create_app() -> gr.Blocks:
         gr.Markdown("גרסת MVP – עדכון זמינות מאמנות בשפה טבעית ובדיקת לוח שיעורים שבועי.")
 
         history_state = gr.State([])
+        manager_history_state = gr.State([])
 
-        with gr.Row():
-            with gr.Column(scale=1):
-                gr.Markdown("### צ'אט עם עוזרת ה-AI")
-                trainer_name = gr.Dropdown(
-                    choices=database.get_trainer_names(),
-                    value=database.get_trainer_names()[0] if database.get_trainer_names() else None,
-                    label="בחירת מאמנת",
-                    interactive=True,
-                )
-                chatbot = gr.Chatbot(label="שיחה", value=[])
-                message = gr.Textbox(
+        with gr.Tabs():
+            with gr.Tab("מאמנות"):
+                with gr.Row():
+                    with gr.Column(scale=1):
+                        gr.Markdown("### צ'אט עם עוזרת ה-AI")
+                        trainer_name = gr.Dropdown(
+                            choices=database.get_trainer_names(),
+                            value=database.get_trainer_names()[0] if database.get_trainer_names() else None,
+                            label="בחירת מאמנת",
+                            interactive=True,
+                        )
+                        chatbot = gr.Chatbot(label="שיחה", value=[])
+                        message = gr.Textbox(
+                            label="הודעה",
+                            placeholder="כתבי הודעה (למשל: זמינה ברביעי בבוקר, מתי אני זמינה?, אילו שיעורים יש לי?)",
+                            rtl=True,
+                            lines=2,
+                        )
+                        send_button = gr.Button("שליחה", variant="primary")
+
+                    with gr.Column(scale=1):
+                        gr.Markdown("### הזמינות השבועית הנוכחית")
+                        default_trainer = database.get_trainer_names()[0] if database.get_trainer_names() else "נועה"
+                        availability = gr.Dataframe(
+                            headers=AVAILABILITY_HEADERS,
+                            value=show_trainer(default_trainer),
+                            interactive=False,
+                            label="טבלת זמינות (V = זמינה, - = לא זמינה)",
+                        )
+
+            with gr.Tab("עוזרת למנהלת"):
+                gr.Markdown("### ניהול לוח השיעורים עם עוזרת ה-AI")
+                manager_chatbot = gr.Chatbot(label="שיחה", value=[])
+                manager_message = gr.Textbox(
                     label="הודעה",
-                    placeholder="כתבי הודעה (למשל: זמינה ברביעי בבוקר, מתי אני זמינה?, אילו שיעורים יש לי?)",
+                    placeholder="כתבי בקשה (למשל: אילו בעיות יש בלוח השיעורים?, טפלי בשיעורים הבעייתיים)",
                     rtl=True,
                     lines=2,
                 )
-                send_button = gr.Button("שליחה", variant="primary")
-
-            with gr.Column(scale=1):
-                gr.Markdown("### הזמינות השבועית הנוכחית")
-                default_trainer = database.get_trainer_names()[0] if database.get_trainer_names() else "נועה"
-                availability = gr.Dataframe(
-                    headers=AVAILABILITY_HEADERS,
-                    value=show_trainer(default_trainer),
-                    interactive=False,
-                    label="טבלת זמינות (V = זמינה, - = לא זמינה)",
-                )
+                manager_send_button = gr.Button("שליחה", variant="primary")
 
         gr.Markdown("### 📅 לוח השיעורים השבועי וסטטוס תקלות")
         schedule = gr.Dataframe(
@@ -146,6 +185,16 @@ def create_app() -> gr.Blocks:
             fn=send_message,
             inputs=[trainer_name, message, history_state],
             outputs=[chatbot, history_state, message, availability, schedule],
+        )
+        manager_send_button.click(
+            fn=send_manager_message,
+            inputs=[manager_message, manager_history_state],
+            outputs=[manager_chatbot, manager_history_state, manager_message, schedule],
+        )
+        manager_message.submit(
+            fn=send_manager_message,
+            inputs=[manager_message, manager_history_state],
+            outputs=[manager_chatbot, manager_history_state, manager_message, schedule],
         )
 
     return demo
