@@ -79,3 +79,32 @@ def availability_table(slots: set[TimeSlot]) -> list[list[str]]:
         [part] + ["V" if TimeSlot(day, part) in slots else "-" for day in DAYS]
         for part in PARTS_OF_DAY
     ]
+
+
+def problems_summary(
+    schedule: list[GymClass] | None = None,
+    trainers: list[Trainer] | None = None,
+) -> str:
+    """מחזיר סיכום טקסטואלי בעברית של כל התקלות בלוח השיעורים (דטרמיניסטי, ללא LLM)."""
+    if schedule is None or trainers is None:
+        try:
+            from source import database
+        except ImportError:
+            import database
+
+        if schedule is None:
+            schedule = database.get_schedule()
+        if trainers is None:
+            trainers = database.get_trainers()
+
+    rows = schedule_table(schedule, trainers)
+    problem_rows = [row for row in rows if row[4] != "תקין"]
+    if not problem_rows:
+        return "✅ אין תקלות בלוח"
+
+    lines = [
+        f"⚠️ {day} {hour} – {class_name} ({trainer}): {problem}"
+        for day, hour, class_name, trainer, problem in problem_rows
+    ]
+    lines.append(f'סה"כ תקלות: {len(problem_rows)}')
+    return "\n".join(lines)

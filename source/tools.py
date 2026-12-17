@@ -91,42 +91,69 @@ def update_availability(trainer_name: str, slots: list[dict[str, str]]) -> dict[
     updated_trainer = database.get_trainer(trainer.name)
     sorted_slots = _sort_slots(updated_trainer.availability)
 
-    schedule = database.get_schedule()
+    id_and_classes = database.get_schedule_with_ids()
+    schedule = [gym_class for _, gym_class in id_and_classes]
     trainers = database.get_trainers()
     problems = scheduling.find_problems(schedule, trainers)
 
-    conflict_indices = [
-        i
-        for i, gym_class in enumerate(schedule)
-        if gym_class.trainer == updated_trainer.name
-        and i in problems
-        and (
-            problems[i] == "המאמנת לא זמינה בזמן הזה"
-            or gym_class.slot not in updated_trainer.availability
-        )
-    ]
-    conflict_indices.sort(
+    ordered_indices = sorted(
+        range(len(id_and_classes)),
         key=lambda i: (
             DAYS.index(schedule[i].slot.day) if schedule[i].slot.day in DAYS else 99,
             schedule[i].hour,
-        )
+            id_and_classes[i][0],
+        ),
     )
-    conflicts = [
+
+    updated_classes = [
         {
+            "class_id": id_and_classes[i][0],
             "name": schedule[i].name,
             "day": schedule[i].slot.day,
             "part": schedule[i].slot.part,
             "hour": schedule[i].hour,
-            "status": problems[i],
+            "trainer": schedule[i].trainer,
+            "status": problems.get(i, "תקין"),
         }
-        for i in conflict_indices
+        for i in ordered_indices
+        if schedule[i].trainer == updated_trainer.name
+    ]
+
+    conflicts = [
+        {
+            "name": item["name"],
+            "day": item["day"],
+            "part": item["part"],
+            "hour": item["hour"],
+            "status": item["status"],
+        }
+        for item in updated_classes
+        if item["status"] == "המאמנת לא זמינה בזמן הזה"
+        or TimeSlot(item["day"], item["part"]) not in updated_trainer.availability
+        and item["status"] != "תקין"
+    ]
+
+    remaining_problems = [
+        {
+            "class_id": id_and_classes[i][0],
+            "day": schedule[i].slot.day,
+            "part": schedule[i].slot.part,
+            "hour": schedule[i].hour,
+            "class": schedule[i].name,
+            "trainer": schedule[i].trainer,
+            "problem": problems[i],
+        }
+        for i in ordered_indices
+        if i in problems
     ]
 
     return {
         "trainer_name": updated_trainer.name,
         "updated": True,
         "availability": [{"day": s.day, "part": s.part} for s in sorted_slots],
+        "updated_classes": updated_classes,
         "conflicts": conflicts,
+        "remaining_problems": remaining_problems,
     }
 
 

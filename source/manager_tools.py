@@ -49,6 +49,43 @@ def _is_trainer_busy_elsewhere(
     return False, None, None
 
 
+def _collect_schedule_state() -> tuple[dict[int, str], list[dict[str, Any]]]:
+    """מחשב לכל מזהה שיעור את הסטטוס שלו ומחזיר גם את רשימת התקלות שנותרו בלוח."""
+    id_and_classes = database.get_schedule_with_ids()
+    schedule = [gym_class for _, gym_class in id_and_classes]
+    trainers = database.get_trainers()
+    problems = scheduling.find_problems(schedule, trainers)
+
+    status_by_id: dict[int, str] = {
+        id_and_classes[i][0]: problems.get(i, "תקין")
+        for i in range(len(id_and_classes))
+    }
+
+    problem_indices = sorted(
+        problems.keys(),
+        key=lambda i: (
+            DAYS.index(id_and_classes[i][1].slot.day)
+            if id_and_classes[i][1].slot.day in DAYS
+            else 99,
+            id_and_classes[i][1].hour,
+            id_and_classes[i][0],
+        ),
+    )
+    remaining_problems = [
+        {
+            "class_id": id_and_classes[i][0],
+            "day": id_and_classes[i][1].slot.day,
+            "part": id_and_classes[i][1].slot.part,
+            "hour": id_and_classes[i][1].hour,
+            "class": id_and_classes[i][1].name,
+            "trainer": id_and_classes[i][1].trainer,
+            "problem": problems[i],
+        }
+        for i in problem_indices
+    ]
+    return status_by_id, remaining_problems
+
+
 def get_schedule() -> dict[str, Any]:
     """מחזירה את כל השיעורים בלוח השבועי כולל מזהה וסטטוס תקינות לכל שיעור."""
     id_and_classes = database.get_schedule_with_ids()
@@ -159,14 +196,19 @@ def assign_trainer(class_id: int, trainer_name: str) -> dict[str, Any]:
         }
 
     database.set_class_trainer(valid_id, trainer.name)
+    status_by_id, remaining_problems = _collect_schedule_state()
     return {
         "updated": True,
-        "class_id": valid_id,
-        "class": gym_class.name,
-        "day": gym_class.slot.day,
-        "part": gym_class.slot.part,
-        "hour": gym_class.hour,
-        "trainer": trainer.name,
+        "updated_class": {
+            "class_id": valid_id,
+            "day": gym_class.slot.day,
+            "part": gym_class.slot.part,
+            "hour": gym_class.hour,
+            "class": gym_class.name,
+            "trainer": gym_class.trainer,
+            "status": status_by_id.get(valid_id, "תקין"),
+        },
+        "remaining_problems": remaining_problems,
     }
 
 
@@ -223,14 +265,19 @@ def move_class(class_id: int, day: str, part: str, hour: str) -> dict[str, Any]:
         }
 
     database.set_class_time(valid_id, new_slot, normalized_hour)
+    status_by_id, remaining_problems = _collect_schedule_state()
     return {
         "updated": True,
-        "class_id": valid_id,
-        "class": gym_class.name,
-        "day": day,
-        "part": part,
-        "hour": normalized_hour,
-        "trainer": gym_class.trainer,
+        "updated_class": {
+            "class_id": valid_id,
+            "day": gym_class.slot.day,
+            "part": gym_class.slot.part,
+            "hour": gym_class.hour,
+            "class": gym_class.name,
+            "trainer": gym_class.trainer,
+            "status": status_by_id.get(valid_id, "תקין"),
+        },
+        "remaining_problems": remaining_problems,
     }
 
 
