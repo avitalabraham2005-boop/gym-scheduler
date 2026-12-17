@@ -26,6 +26,10 @@ else:
     _BASE_URL = GEMINI_BASE_URL
 
 
+class LLMUnavailableError(Exception):
+    """חריגה ייעודית המייצגת אי-זמינות זמנית של שירות ה-LLM (רשת, מכסה או שרת)."""
+
+
 def get_client() -> OpenAI:
     """יוצר ומחזיר לקוח OpenAI מוגדר לפי הספק הפעיל במשתני הסביבה."""
     api_key = os.getenv(_API_KEY_ENV)

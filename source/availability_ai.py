@@ -8,9 +8,11 @@
 import re
 
 try:
+    from source.llm_client import LLMUnavailableError
     from source.models import DAYS, PARTS_OF_DAY, TimeSlot
     from source import availability_llm
 except ImportError:
+    from llm_client import LLMUnavailableError
     from models import DAYS, PARTS_OF_DAY, TimeSlot
     import availability_llm
 
@@ -188,9 +190,6 @@ def parse_availability(message: str) -> list[TimeSlot]:
         slots = availability_llm.parse_availability(message)
         print("[availability_ai] שיטת פענוח: LLM")
         return slots
-    except Exception as exc:
-        print(
-            f"[availability_ai] קריאת LLM נכשלה ({type(exc).__name__}) – "
-            "שיטת פענוח: חוקים (fallback)"
-        )
+    except LLMUnavailableError as exc:
+        print(f"[availability_ai] {exc} – שיטת פענוח: חוקים (fallback)")
         return _parse_availability_rules(message)

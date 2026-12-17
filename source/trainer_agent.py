@@ -9,6 +9,7 @@ except ImportError:
     from llm_client import MODEL, PROVIDER, get_client
     from tools import TOOLS, run_tool
 
+MAX_HISTORY: int = 10
 REASONING_EFFORT: str = "none"
 CLARIFICATION_RULE: str = (
     "אם חסר מידע כדי לבצע את הבקשה (למשל חלק יום בלי יום), "
@@ -116,11 +117,12 @@ def handle_trainer_message(
     """מטפלת בהודעה של מאמנת בשיחה מרובת תורות ומחזירה את התשובה והיסטוריית השיחה המעודכנת."""
     instruction_role = "developer" if PROVIDER == "openai" else "system"
     prior_history = _normalize_history(history)
+    recent_history = prior_history[-MAX_HISTORY:]
     user_message = {"role": "user", "content": message}
 
     messages: list[Any] = [
         {"role": instruction_role, "content": _build_first_instructions(trainer_name)},
-        *prior_history,
+        *recent_history,
         user_message,
     ]
 

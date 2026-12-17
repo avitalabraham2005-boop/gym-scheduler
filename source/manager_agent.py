@@ -11,6 +11,8 @@ except ImportError:
     from llm_client import PROVIDER
     from manager_tools import TOOLS, run_tool
 
+MAX_HISTORY: int = 10
+
 SYSTEM_INSTRUCTIONS: str = (
     "את עוזרת למנהלת מכון כושר לנהל את לוח השיעורים.\n"
     "ענייני רק כשיש לך את כל המידע הדרוש, בעברית, בקצרה ובבהירות.\n"
@@ -54,11 +56,12 @@ def handle_manager_message(
     """מטפלת בהודעת המנהלת באמצעות לולאת הסוכן ומחזירה את התשובה והיסטוריית השיחה המעודכנת."""
     instruction_role = "developer" if PROVIDER == "openai" else "system"
     prior_history = _normalize_history(history)
+    recent_history = prior_history[-MAX_HISTORY:]
     user_message = {"role": "user", "content": message}
 
     messages: list[Any] = [
         {"role": instruction_role, "content": SYSTEM_INSTRUCTIONS},
-        *prior_history,
+        *recent_history,
         user_message,
     ]
 

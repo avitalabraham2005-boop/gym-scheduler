@@ -1,6 +1,14 @@
-"""סקריפט בדיקה לפענוח הודעות זמינות מול תוצאות צפויות והדפסת טבלת השוואה."""
+"""סקריפט הערכה לפענוח הודעות זמינות מתוך design/availability_eval.md והדפסת אחוז הצלחה."""
 
+import re
 import sys
+from pathlib import Path
+
+root_dir = Path(__file__).resolve().parent.parent
+source_dir = Path(__file__).resolve().parent
+for d in (str(root_dir), str(source_dir)):
+    if d not in sys.path:
+        sys.path.insert(0, d)
 
 try:
     from source.availability_ai import parse_availability
@@ -9,31 +17,38 @@ except ImportError:
     from availability_ai import parse_availability
     from models import DAYS, PARTS_OF_DAY, TimeSlot
 
-TEST_CASES: list[tuple[str, list[TimeSlot]]] = [
-    (
-        "זמינה ברביעי בבוקר ושלישי בערב",
-        [
-            TimeSlot(day="רביעי", part="בוקר"),
-            TimeSlot(day="שלישי", part="ערב"),
-        ],
-    ),
-    (
-        "זמינה ביון רביעי בבוקר",
-        [
-            TimeSlot(day="רביעי", part="בוקר"),
-        ],
-    ),
-    (
-        "כל השבוע חוץ משישי, רק בערבים",
-        [
-            TimeSlot(day="ראשון", part="ערב"),
-            TimeSlot(day="שני", part="ערב"),
-            TimeSlot(day="שלישי", part="ערב"),
-            TimeSlot(day="רביעי", part="ערב"),
-            TimeSlot(day="חמישי", part="ערב"),
-        ],
-    ),
-]
+EVAL_PATH: Path = root_dir / "design" / "availability_eval.md"
+_SLOT_PAIR_RE = re.compile(r"\(([^,()]+),\s*([^,()]+)\)")
+
+
+def load_eval_cases(path: Path = EVAL_PATH) -> list[tuple[str, list[TimeSlot]]]:
+    """קורא את דוגמאות ההערכה מטבלת ה-Markdown בקובץ ומחזיר זוגות של (הודעה, משבצות צפויות)."""
+    cases: list[tuple[str, list[TimeSlot]]] = []
+    content = path.read_text(encoding="utf-8")
+
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("|"):
+            continue
+
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) < 4 or not cells[0].isdigit():
+            continue
+
+        raw_message = cells[2].strip("`").strip()
+        if len(raw_message) >= 2 and raw_message.startswith('"') and raw_message.endswith('"'):
+            message = raw_message[1:-1]
+        else:
+            message = raw_message
+
+        raw_expected = cells[3]
+        expected_slots = [
+            TimeSlot(day=day.strip(), part=part.strip())
+            for day, part in _SLOT_PAIR_RE.findall(raw_expected)
+        ]
+        cases.append((message, expected_slots))
+
+    return cases
 
 
 def _sort_slots(slots: list[TimeSlot]) -> list[TimeSlot]:
@@ -55,16 +70,23 @@ def _format_slots(slots: list[TimeSlot]) -> str:
 
 
 def main() -> None:
+    """טוען את דוגמאות ההערכה, מריץ את הפענוח, מדפיס טבלת השוואה ובסוף אחוז הצלחה."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
+    test_cases = load_eval_cases()
     rows: list[tuple[str, str, str, str]] = []
-    for message, expected in TEST_CASES:
+    passed = 0
+
+    for idx, (message, expected) in enumerate(test_cases, start=1):
         actual = parse_availability(message)
         is_match = set(actual) == set(expected)
+        if is_match:
+            passed += 1
+        display_msg = message if message else '"" (ריקה)'
         rows.append(
             (
-                message,
+                f"{idx}. {display_msg}",
                 _format_slots(expected),
                 _format_slots(actual),
                 "תואם" if is_match else "לא תואם",
@@ -85,6 +107,10 @@ def main() -> None:
     print(separator)
     for row in rows:
         print(format_row(row))
+
+    total = len(test_cases)
+    success_pct = (passed / total * 100.0) if total else 0.0
+    print(f"\nאחוז הצלחה: {success_pct:.1f}% ({passed}/{total})")
 
 
 if __name__ == "__main__":
