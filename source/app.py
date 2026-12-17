@@ -51,23 +51,37 @@ def show_trainer(name: str) -> list[list[str]]:
     return scheduling.availability_table(trainer.availability)
 
 
-def switch_trainer(name: str) -> tuple[list[list[str]], list[dict[str, str]], list[dict[str, str]]]:
-    """מרענן את טבלת הזמינות ומאפס את היסטוריית השיחה בעת החלפת מאמנת בתפריט."""
-    return show_trainer(name), [], []
+def refresh_all(name: str | None = None) -> tuple[list[list[str]], str, list[list[str]]]:
+    """מחזירה את הלוח השבועי המעודכן, סיכום התקלות וטבלת הזמינות של המאמנת שנבחרה."""
+    trainer_names = database.get_trainer_names()
+    selected_name = name if name in trainer_names else (trainer_names[0] if trainer_names else "")
+    schedule_data = database.get_schedule()
+    trainers_data = database.get_trainers()
+    sched_table = scheduling.schedule_table(schedule_data, trainers_data)
+    summary = scheduling.problems_summary(schedule_data, trainers_data)
+    avail_table = show_trainer(selected_name) if selected_name else []
+    return sched_table, summary, avail_table
+
+
+def switch_trainer() -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """מאפס את חלון הצ'אט והיסטוריית השיחה בעת החלפת מאמנת בתפריט."""
+    return [], []
+
+
+def on_tab_select() -> None:
+    """נקודת טריגר למעבר בין לשוניות לפני הפעלת רענון כללי."""
+    return None
 
 
 def send_message(
     name: str,
     message: str,
     history: list[dict[str, str]],
-) -> tuple[list[dict[str, str]], list[dict[str, str]], str, list[list[str]], list[list[str]]]:
-    """שולח הודעה לסוכן עם היסטוריית השיחה, מעדכן את הצ'אט וה-State ומרענן את הטבלאות."""
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str]:
+    """שולח הודעה לסוכן המאמנות עם היסטוריית השיחה ומעדכן את הצ'אט וה-State."""
     current_history = list(history) if history else []
     if not message or not message.strip():
-        trainer = database.get_trainer(name)
-        avail_table = scheduling.availability_table(trainer.availability)
-        sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
-        return current_history, current_history, "", avail_table, sched_table
+        return current_history, current_history, ""
 
     reply, updated_history = trainer_agent.handle_trainer_message(name, message, current_history)
     if len(updated_history) == len(current_history):
@@ -79,21 +93,17 @@ def send_message(
     else:
         chat_display = updated_history
 
-    trainer = database.get_trainer(name)
-    avail_table = scheduling.availability_table(trainer.availability)
-    sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
-    return chat_display, updated_history, "", avail_table, sched_table
+    return chat_display, updated_history, ""
 
 
 def send_manager_message(
     message: str,
     history: list[dict[str, str]],
-) -> tuple[list[dict[str, str]], list[dict[str, str]], str, list[list[str]]]:
-    """שולח הודעה לסוכן המנהלת עם היסטוריית השיחה, מעדכן את הצ'אט וה-State ומרענן את הלוח השבועי."""
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str]:
+    """שולח הודעה לסוכן המנהלת עם היסטוריית השיחה ומעדכן את הצ'אט וה-State."""
     current_history = list(history) if history else []
     if not message or not message.strip():
-        sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
-        return current_history, current_history, "", sched_table
+        return current_history, current_history, ""
 
     reply, updated_history = manager_agent.handle_manager_message(message, current_history)
     if len(updated_history) == len(current_history):
@@ -105,8 +115,7 @@ def send_manager_message(
     else:
         chat_display = updated_history
 
-    sched_table = scheduling.schedule_table(database.get_schedule(), database.get_trainers())
-    return chat_display, updated_history, "", sched_table
+    return chat_display, updated_history, ""
 
 
 def create_app() -> gr.Blocks:
@@ -122,7 +131,7 @@ def create_app() -> gr.Blocks:
         manager_history_state = gr.State([])
 
         with gr.Tabs():
-            with gr.Tab("מאמנות"):
+            with gr.Tab("מאמנות") as trainers_tab:
                 with gr.Row():
                     with gr.Column(scale=1):
                         gr.Markdown("### צ'אט עם עוזרת ה-AI")
@@ -151,7 +160,7 @@ def create_app() -> gr.Blocks:
                             label="טבלת זמינות (V = זמינה, - = לא זמינה)",
                         )
 
-            with gr.Tab("עוזרת למנהלת"):
+            with gr.Tab("עוזרת למנהלת") as manager_tab:
                 gr.Markdown("### ניהול לוח השיעורים עם עוזרת ה-AI")
                 manager_chatbot = gr.Chatbot(label="שיחה", value=[])
                 manager_message = gr.Textbox(
@@ -169,32 +178,72 @@ def create_app() -> gr.Blocks:
             interactive=False,
             label="לוח השיעורים השבועי (כולל התרעות על קונפליקטים ואי-זמינות)",
         )
+        gr.Markdown("### סטטוס תקלות")
+        problems_status = gr.Markdown(
+            value=scheduling.problems_summary(),
+            line_breaks=True,
+        )
 
-        # חיבורי אירועים (Event Wiring)
+        refresh_outputs = [schedule, problems_status, availability]
+
+        # חיבורי אירועים (Event Wiring) עם רענון אחיד דרך .then(refresh_all)
         trainer_name.change(
             fn=switch_trainer,
+            outputs=[chatbot, history_state],
+        ).then(
+            fn=refresh_all,
             inputs=trainer_name,
-            outputs=[availability, chatbot, history_state],
+            outputs=refresh_outputs,
         )
         send_button.click(
             fn=send_message,
             inputs=[trainer_name, message, history_state],
-            outputs=[chatbot, history_state, message, availability, schedule],
+            outputs=[chatbot, history_state, message],
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
         )
         message.submit(
             fn=send_message,
             inputs=[trainer_name, message, history_state],
-            outputs=[chatbot, history_state, message, availability, schedule],
+            outputs=[chatbot, history_state, message],
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
         )
         manager_send_button.click(
             fn=send_manager_message,
             inputs=[manager_message, manager_history_state],
-            outputs=[manager_chatbot, manager_history_state, manager_message, schedule],
+            outputs=[manager_chatbot, manager_history_state, manager_message],
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
         )
         manager_message.submit(
             fn=send_manager_message,
             inputs=[manager_message, manager_history_state],
-            outputs=[manager_chatbot, manager_history_state, manager_message, schedule],
+            outputs=[manager_chatbot, manager_history_state, manager_message],
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
+        )
+        trainers_tab.select(
+            fn=on_tab_select,
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
+        )
+        manager_tab.select(
+            fn=on_tab_select,
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
         )
 
     return demo
