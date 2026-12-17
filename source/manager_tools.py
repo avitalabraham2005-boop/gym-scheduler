@@ -281,6 +281,17 @@ def move_class(class_id: int, day: str, part: str, hour: str) -> dict[str, Any]:
     }
 
 
+def undo_last_change() -> dict[str, Any]:
+    """מבטל את השינוי האחרון בלוח השיעורים ומחזיר את תיאור הביטול והתקלות שנותרו."""
+    message = database.undo_last_change()
+    _, remaining_problems = _collect_schedule_state()
+    return {
+        "undone": message != "אין שינויים לבטל",
+        "message": message,
+        "remaining_problems": remaining_problems,
+    }
+
+
 TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -379,6 +390,19 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "undo_last_change",
+            "description": "מבטל את השינוי האחרון בלוח ומחזיר את המצב הקודם",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 NAME2FUNC: dict[str, Callable[..., dict[str, Any]]] = {
@@ -386,6 +410,7 @@ NAME2FUNC: dict[str, Callable[..., dict[str, Any]]] = {
     "find_available_trainers": find_available_trainers,
     "assign_trainer": assign_trainer,
     "move_class": move_class,
+    "undo_last_change": undo_last_change,
 }
 
 

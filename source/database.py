@@ -44,6 +44,28 @@ _classes_by_id: dict[int, GymClass] = {
     idx + 1: gym_class for idx, gym_class in enumerate(_schedule)
 }
 
+MAX_SCHEDULE_HISTORY: int = 10
+_schedule_history: list[tuple[list[tuple[int, GymClass]], str]] = []
+
+
+def _save_schedule_snapshot(description: str) -> None:
+    """שומר עותק מלא של הלוח הנוכחי בהיסטוריית השינויים (עד 10 עותקים אחרונים)."""
+    snapshot = [
+        (
+            class_id,
+            GymClass(
+                name=gym_class.name,
+                slot=gym_class.slot,
+                hour=gym_class.hour,
+                trainer=gym_class.trainer,
+            ),
+        )
+        for class_id, gym_class in _classes_by_id.items()
+    ]
+    if len(_schedule_history) >= MAX_SCHEDULE_HISTORY:
+        _schedule_history.pop(0)
+    _schedule_history.append((snapshot, description))
+
 
 def get_trainer_names() -> list[str]:
     """שולף את שמות כל המאמנות הקיימות במערכת לצורך הצגה בתפריט בחירה בממשק."""
@@ -92,12 +114,45 @@ def set_class_trainer(class_id: int, trainer_name: str) -> None:
         raise KeyError(f"שיעור עם מזהה '{class_id}' אינו קיים במערכת.")
     if trainer_name not in _trainers:
         raise KeyError(f"מאמנת בשם '{trainer_name}' אינה קיימת במערכת.")
-    _classes_by_id[class_id].trainer = trainer_name
+    current = _classes_by_id[class_id]
+    _save_schedule_snapshot(
+        f"בוטל שיבוץ '{trainer_name}' לשיעור '{current.name}' (מזהה {class_id}) – הוחזר ל'{current.trainer}'."
+    )
+    current.trainer = trainer_name
 
 
 def set_class_time(class_id: int, slot: TimeSlot, hour: str) -> None:
     """מעדכן את משבצת הזמן ושעת ההתחלה של שיעור נתון לפי מזהה השיעור."""
     if class_id not in _classes_by_id:
         raise KeyError(f"שיעור עם מזהה '{class_id}' אינו קיים במערכת.")
-    _classes_by_id[class_id].slot = slot
-    _classes_by_id[class_id].hour = hour
+    current = _classes_by_id[class_id]
+    _save_schedule_snapshot(
+        f"בוטלה העברת שיעור '{current.name}' (מזהה {class_id}) ליום {slot.day} {hour} – "
+        f"הוחזר ליום {current.slot.day} {current.hour}."
+    )
+    current.slot = slot
+    current.hour = hour
+
+
+def undo_last_change() -> str:
+    """משחזר את לוח השיעורים לעותק השמור האחרון ומחזיר תיאור של מה שבוטל."""
+    if not _schedule_history:
+        return "אין שינויים לבטל"
+
+    snapshot, description = _schedule_history.pop()
+    restored_classes = [
+        (
+            class_id,
+            GymClass(
+                name=gym_class.name,
+                slot=gym_class.slot,
+                hour=gym_class.hour,
+                trainer=gym_class.trainer,
+            ),
+        )
+        for class_id, gym_class in snapshot
+    ]
+    _schedule[:] = [gym_class for _, gym_class in restored_classes]
+    _classes_by_id.clear()
+    _classes_by_id.update(dict(restored_classes))
+    return description

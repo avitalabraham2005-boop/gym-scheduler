@@ -118,6 +118,20 @@ def send_manager_message(
     return chat_display, updated_history, ""
 
 
+def undo_manager_change(
+    history: list[dict[str, str]],
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """מבטל את השינוי האחרון בלוח ומעדכן את חלון הצ'אט של המנהלת בפרטי הביטול."""
+    current_history = list(history) if history else []
+    undo_result = database.undo_last_change()
+    updated_history = [
+        *current_history,
+        {"role": "user", "content": "↩️ בטל שינוי אחרון"},
+        {"role": "assistant", "content": undo_result},
+    ]
+    return updated_history, updated_history
+
+
 def create_app() -> gr.Blocks:
     """בונה ומגדיר את ממשק המשתמש הגרפי (Gradio Blocks) בעברית (RTL)."""
     with gr.Blocks(title="מערכת שיבוץ למכון כושר") as demo:
@@ -169,7 +183,9 @@ def create_app() -> gr.Blocks:
                     rtl=True,
                     lines=2,
                 )
-                manager_send_button = gr.Button("שליחה", variant="primary")
+                with gr.Row():
+                    manager_send_button = gr.Button("שליחה", variant="primary")
+                    undo_button = gr.Button("↩️ בטל שינוי אחרון")
 
         gr.Markdown("### 📅 לוח השיעורים השבועי וסטטוס תקלות")
         schedule = gr.Dataframe(
@@ -226,6 +242,15 @@ def create_app() -> gr.Blocks:
             fn=send_manager_message,
             inputs=[manager_message, manager_history_state],
             outputs=[manager_chatbot, manager_history_state, manager_message],
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
+        )
+        undo_button.click(
+            fn=undo_manager_change,
+            inputs=manager_history_state,
+            outputs=[manager_chatbot, manager_history_state],
         ).then(
             fn=refresh_all,
             inputs=trainer_name,
