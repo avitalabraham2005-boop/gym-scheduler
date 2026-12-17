@@ -39,6 +39,11 @@ _schedule: list[GymClass] = [
     GymClass("עיצוב", TimeSlot("חמישי", "בוקר"), "09:30", "שירה"),
 ]
 
+# מיפוי מזהה שיעור פשוט (1..N) לאובייקט השיעור בלוח
+_classes_by_id: dict[int, GymClass] = {
+    idx + 1: gym_class for idx, gym_class in enumerate(_schedule)
+}
+
 
 def get_trainer_names() -> list[str]:
     """שולף את שמות כל המאמנות הקיימות במערכת לצורך הצגה בתפריט בחירה בממשק."""
@@ -69,3 +74,30 @@ def set_availability(name: str, slots: list[TimeSlot]) -> None:
 def get_schedule() -> list[GymClass]:
     """שולף את רשימת כל השיעורים הקיימים בלוח השיעורים השבועי."""
     return list(_schedule)
+
+
+def get_schedule_with_ids() -> list[tuple[int, GymClass]]:
+    """שולף את כל השיעורים בלוח כזוגות של (class_id, GymClass)."""
+    return list(_classes_by_id.items())
+
+
+def get_class(class_id: int) -> GymClass:
+    """שולף אובייקט שיעור לפי המזהה שלו. מעלה KeyError אם אינו קיים."""
+    return _classes_by_id[class_id]
+
+
+def set_class_trainer(class_id: int, trainer_name: str) -> None:
+    """מעדכן את המאמנת המשובצת לשיעור נתון לפי מזהה השיעור."""
+    if class_id not in _classes_by_id:
+        raise KeyError(f"שיעור עם מזהה '{class_id}' אינו קיים במערכת.")
+    if trainer_name not in _trainers:
+        raise KeyError(f"מאמנת בשם '{trainer_name}' אינה קיימת במערכת.")
+    _classes_by_id[class_id].trainer = trainer_name
+
+
+def set_class_time(class_id: int, slot: TimeSlot, hour: str) -> None:
+    """מעדכן את משבצת הזמן ושעת ההתחלה של שיעור נתון לפי מזהה השיעור."""
+    if class_id not in _classes_by_id:
+        raise KeyError(f"שיעור עם מזהה '{class_id}' אינו קיים במערכת.")
+    _classes_by_id[class_id].slot = slot
+    _classes_by_id[class_id].hour = hour
