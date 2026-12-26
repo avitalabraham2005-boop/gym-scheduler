@@ -10,10 +10,11 @@ import re
 from typing import Any
 
 try:
-    from source import database, scheduling
+    from source import database, rag_store, scheduling
     from source.models import DAYS, PARTS_OF_DAY, TimeSlot
 except ImportError:
     import database
+    import rag_store
     import scheduling
     from models import DAYS, PARTS_OF_DAY, TimeSlot
 
@@ -292,6 +293,42 @@ def undo_last_change() -> dict[str, Any]:
     }
 
 
+def search_past_conversations(query: str) -> dict[str, Any]:
+    """מחפשת באוסף השיחות ומחזירה את 3 השיחות הדומות ביותר (טקסט וקטגוריה)."""
+    if not isinstance(query, str) or not query.strip():
+        return {"error": "ביטוי החיפוש (query) חייב להיות מחרוזת לא ריקה."}
+
+    clean_query = query.strip()
+    try:
+        collection = rag_store.get_collection()
+        total_count = collection.count()
+        if total_count == 0:
+            return {"conversations": []}
+
+        results = collection.query(
+            query_texts=[clean_query],
+            n_results=min(3, total_count),
+            include=["documents", "metadatas"],
+        )
+    except Exception as exc:
+        return {"error": f"שגיאה בחיפוש בשיחות קודמות: {exc}"}
+
+    documents = (results.get("documents") or [[]])[0]
+    metadatas = (results.get("metadatas") or [[]])[0]
+
+    conversations: list[dict[str, str]] = []
+    for idx, doc in enumerate(documents):
+        meta = metadatas[idx] if idx < len(metadatas) and metadatas[idx] is not None else {}
+        conversations.append(
+            {
+                "text": doc or "",
+                "category": str(meta.get("category", "")),
+            }
+        )
+
+    return {"conversations": conversations}
+
+
 TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -403,6 +440,27 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_past_conversations",
+            "description": "חיפוש בשיחות קודמות בין מאמנות למנהלת.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "ביטוי חיפוש שעומד בפני עצמו, שמתאר בדיוק איזה מידע חסר. "
+                            "למשל: איך המנהלת עונה לבקשות חופשה"
+                        ),
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 NAME2FUNC: dict[str, Callable[..., dict[str, Any]]] = {
@@ -411,6 +469,7 @@ NAME2FUNC: dict[str, Callable[..., dict[str, Any]]] = {
     "assign_trainer": assign_trainer,
     "move_class": move_class,
     "undo_last_change": undo_last_change,
+    "search_past_conversations": search_past_conversations,
 }
 
 
