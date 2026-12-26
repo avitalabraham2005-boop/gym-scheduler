@@ -16,9 +16,9 @@ except ImportError:
     register_embedding_function = None  # type: ignore[assignment]
 
 try:
-    from source import llm_client
+    import llm_client
 except ModuleNotFoundError:
-    import llm_client  # type: ignore[no-redef]
+    from source import llm_client  # type: ignore[no-redef]
 
 CHROMA_DB_PATH: str = "chroma_db"
 COLLECTION_NAME: str = "conversations"
@@ -185,3 +185,59 @@ def offline_stage(path: str | Path = DEFAULT_CONVERSATIONS_PATH) -> int:
     """מבצע את השלב המקדים (Offline): טעינת השיחות למקטעים ואכלוס האוסף ב-ChromaDB."""
     chunks = load_chunks(path)
     return populate_collection(chunks)
+
+
+def add_conversation(
+    trainer: str,
+    trainer_message: str,
+    manager_reply: str,
+    category: str = "כללי",
+    path: str | Path = DEFAULT_CONVERSATIONS_PATH,
+) -> Chunk:
+    """מוסיף שיחה חדשה לקובץ ה-JSON ומטמיע אותה כמקטע חדש באוסף ה-ChromaDB."""
+    file_path = Path(path)
+    if file_path.exists():
+        with file_path.open("r", encoding="utf-8") as f:
+            conversations: list[dict[str, Any]] = json.load(f)
+    else:
+        conversations = []
+
+    existing_ids = {str(conv.get("id")) for conv in conversations}
+    numeric_ids = [
+        int(conv["id"])
+        for conv in conversations
+        if str(conv.get("id", "")).isdigit()
+    ]
+    new_id = (max(numeric_ids) + 1) if numeric_ids else 1
+    while str(new_id) in existing_ids:
+        new_id += 1
+
+    new_record: dict[str, Any] = {
+        "id": new_id,
+        "trainer": trainer,
+        "category": category,
+        "trainer_message": trainer_message,
+        "manager_reply": manager_reply,
+    }
+    conversations.append(new_record)
+
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with file_path.open("w", encoding="utf-8") as f:
+        json.dump(conversations, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    chunk = Chunk(
+        id=str(new_id),
+        text=f"מאמנת: {trainer_message} / מנהלת: {manager_reply}",
+        metadata={
+            "trainer": str(trainer),
+            "category": str(category),
+        },
+    )
+    collection = get_collection()
+    collection.upsert(
+        ids=[chunk.id],
+        documents=[chunk.text],
+        metadatas=[chunk.metadata],
+    )
+    return chunk

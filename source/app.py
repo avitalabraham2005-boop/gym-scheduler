@@ -21,11 +21,13 @@ for d in (str(root_dir), str(source_dir)):
         sys.path.insert(0, d)
 
 try:
-    from source import database, manager_agent, scheduling, trainer_agent
+    from source import database, manager_agent, rag_draft, rag_store, scheduling, trainer_agent
     from source.models import DAYS
 except ImportError:
     import database
     import manager_agent
+    import rag_draft
+    import rag_store
     import scheduling
     import trainer_agent
     from models import DAYS
@@ -132,6 +134,50 @@ def undo_manager_change(
     return updated_history, updated_history
 
 
+def create_rag_draft(trainer: str, incoming_message: str) -> tuple[str, str]:
+    """מייצר טיוטת תשובה למנהלת על בסיס הודעת המאמנת ומציג הודעה ידידותית אם ה-LLM לא זמין."""
+    if not incoming_message or not incoming_message.strip():
+        return "", "יש להזין הודעה של המאמנת לפני יצירת טיוטה."
+
+    try:
+        draft = rag_draft.draft_reply(trainer, incoming_message.strip())
+        return draft, ""
+    except (rag_draft.LLMUnavailableError, rag_store.llm_client.LLMUnavailableError):
+        return (
+            "",
+            "⚠️ שירות ה-AI אינו זמין כרגע ליצירת טיוטה. אנא נסי שוב בעוד רגע או נסחי תשובה ידנית.",
+        )
+
+
+def send_rag_reply(
+    trainer: str,
+    incoming_message: str,
+    edited_reply: str,
+) -> tuple[str, str, str]:
+    """שומר את השיחה והתשובה הערוכה במאגר, מציג אישור ומנקה את תיבות הטקסט."""
+    if not incoming_message or not incoming_message.strip() or not edited_reply or not edited_reply.strip():
+        return (
+            incoming_message,
+            edited_reply,
+            "יש להזין הודעת מאמנת וטיוטת תשובה לפני השליחה.",
+        )
+
+    try:
+        rag_store.add_conversation(
+            trainer=trainer,
+            trainer_message=incoming_message.strip(),
+            manager_reply=edited_reply.strip(),
+        )
+    except (rag_draft.LLMUnavailableError, rag_store.llm_client.LLMUnavailableError):
+        return (
+            incoming_message,
+            edited_reply,
+            "⚠️ שירות ה-AI אינו זמין כרגע לשמירת השיחה במאגר. אנא נסי שוב בעוד רגע.",
+        )
+
+    return "", "", "✅ נשלח ונשמר במאגר"
+
+
 def create_app() -> gr.Blocks:
     """בונה ומגדיר את ממשק המשתמש הגרפי (Gradio Blocks) בעברית (RTL)."""
     with gr.Blocks(title="מערכת שיבוץ למכון כושר") as demo:
@@ -186,6 +232,31 @@ def create_app() -> gr.Blocks:
                 with gr.Row():
                     manager_send_button = gr.Button("שליחה", variant="primary")
                     undo_button = gr.Button("↩️ בטל שינוי אחרון")
+
+            with gr.Tab("הודעות מאמנות") as messages_tab:
+                gr.Markdown("### מענה להודעות מאמנות בעזרת טיוטת AI (RAG)")
+                msg_trainer_name = gr.Dropdown(
+                    choices=database.get_trainer_names(),
+                    value=database.get_trainer_names()[0] if database.get_trainer_names() else None,
+                    label="בחירת מאמנת",
+                    interactive=True,
+                )
+                trainer_incoming_message = gr.Textbox(
+                    label="הודעה של המאמנת",
+                    placeholder="כתבי את הודעת המאמנת (למשל: קמתי עם חום ולא אוכל להגיע לשיעור הערב)...",
+                    rtl=True,
+                    lines=3,
+                )
+                create_draft_button = gr.Button("✍️ צרי טיוטה", variant="secondary")
+                draft_reply_box = gr.Textbox(
+                    label="טיוטת תשובה למנהלת (ניתנת לעריכה)",
+                    placeholder="הטיוטה שתנוסח תופיע כאן ותוכלי לערוך אותה לפני השליחה...",
+                    rtl=True,
+                    lines=4,
+                    interactive=True,
+                )
+                send_reply_button = gr.Button("📤 שלחי", variant="primary")
+                rag_status = gr.Markdown(value="")
 
         gr.Markdown("### 📅 לוח השיעורים השבועי וסטטוס תקלות")
         schedule = gr.Dataframe(
@@ -264,6 +335,23 @@ def create_app() -> gr.Blocks:
             outputs=refresh_outputs,
         )
         manager_tab.select(
+            fn=on_tab_select,
+        ).then(
+            fn=refresh_all,
+            inputs=trainer_name,
+            outputs=refresh_outputs,
+        )
+        create_draft_button.click(
+            fn=create_rag_draft,
+            inputs=[msg_trainer_name, trainer_incoming_message],
+            outputs=[draft_reply_box, rag_status],
+        )
+        send_reply_button.click(
+            fn=send_rag_reply,
+            inputs=[msg_trainer_name, trainer_incoming_message, draft_reply_box],
+            outputs=[trainer_incoming_message, draft_reply_box, rag_status],
+        )
+        messages_tab.select(
             fn=on_tab_select,
         ).then(
             fn=refresh_all,
